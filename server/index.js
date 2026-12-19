@@ -1,5 +1,6 @@
 import express from 'express';
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { Server } from 'socket.io';
 
 const app = express();
@@ -15,21 +16,31 @@ app.get('/', (req, res) => res.json({ status: 'alive', service: 'echo-server' })
 io.on('connection', socket => {
   console.log('connected:', socket.id);
 
-  // TODO 4: on 'hello', store the name on socket.data.name.
+  socket.data.name = 'anon';
 
-  // TODO 3: emit 'count' with io.engine.clientsCount to EVERYONE,
-  // here and again in the disconnect handler below.
+  socket.on('hello', value => {
+    const name = typeof value === 'string' ? value.trim().slice(0, 40) : '';
+    socket.data.name = name || 'anon';
+  });
+
+  io.emit('count', io.engine.clientsCount);
 
   socket.on('chat', text => {
-    // TODO 1 (echo): send it back to the sender only: socket.emit(...)
-    // TODO 2 (broadcast): then change one call: io.emit(...)
-    // TODO 4: include the sender's name in the payload:
-    //         { name: socket.data.name ?? 'anon', text }
+    if (typeof text !== 'string' || !text.trim()) return;
+
+    io.emit('chat', {
+      id: randomUUID(),
+      name: socket.data.name,
+      text: text.trim().slice(0, 500),
+      createdAt: new Date().toISOString(),
+    });
   });
 
   socket.on('disconnect', () => {
     console.log('disconnected:', socket.id);
-    // TODO 3: updated count to everyone still here.
+    // Engine.IO removes the transport immediately after this callback begins.
+    // Emit on the next turn so clients receive the already-decremented count.
+    setTimeout(() => io.emit('count', io.engine.clientsCount), 25);
   });
 });
 
