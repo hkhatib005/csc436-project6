@@ -20,6 +20,14 @@ function timeLabel(value) {
   }).format(new Date(value));
 }
 
+function mergeTimeline(current, incoming) {
+  const byId = new Map(current.map(item => [item.id, item]));
+  for (const item of incoming) byId.set(item.id, item);
+  return [...byId.values()].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+  );
+}
+
 export default function App() {
   const initialName = readSession('echo-name', '');
   const initialRoom = readSession('echo-room', 'General');
@@ -55,7 +63,12 @@ export default function App() {
     const handleCount = summary => setConnectionSummary(summary);
     const handleChat = message => {
       if (message.room !== roomRef.current) return;
-      setTimeline(current => [...current, { ...message, kind: 'message' }]);
+      setTimeline(current => mergeTimeline(current, [{ ...message, kind: 'message' }]));
+    };
+    const handleHistory = payload => {
+      if (payload.room !== roomRef.current) return;
+      const history = payload.messages.map(message => ({ ...message, kind: 'message' }));
+      setTimeline(current => mergeTimeline(current, history));
     };
     const handleNotice = item => {
       if (item.type === 'error') {
@@ -70,6 +83,7 @@ export default function App() {
     socket.on('disconnect', handleDisconnect);
     socket.on('count', handleCount);
     socket.on('chat', handleChat);
+    socket.on('room_history', handleHistory);
     socket.on('notice', handleNotice);
 
     return () => {
@@ -77,6 +91,7 @@ export default function App() {
       socket.off('disconnect', handleDisconnect);
       socket.off('count', handleCount);
       socket.off('chat', handleChat);
+      socket.off('room_history', handleHistory);
       socket.off('notice', handleNotice);
       socket.disconnect();
       socketRef.current = null;
@@ -136,7 +151,7 @@ export default function App() {
     event.preventDefault();
     const content = text.trim();
     if (!content || !activeName) return;
-    socketRef.current?.emit('chat', content);
+    socketRef.current?.emit('chat', { id: crypto.randomUUID(), text: content });
     setText('');
     setError('');
   }

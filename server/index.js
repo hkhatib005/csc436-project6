@@ -1,14 +1,19 @@
+import 'dotenv/config';
 import express from 'express';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { Server } from 'socket.io';
+import { recentMessages, saveMessage, storageIsConfigured } from './lib/message-store.js';
 
 const app = express();
 const http = createServer(app);
 
-const io = new Server(http, {
-  cors: { origin: ['http://localhost:5173'] },
-});
+const allowedOrigins = (process.env.CORS_ORIGINS ?? 'http://localhost:5173')
+  .split(',')
+  .map(origin => origin.trim())
+  .filter(Boolean);
+
+const io = new Server(http, { cors: { origin: allowedOrigins } });
 
 const DEFAULT_ROOMS = ['General', 'Technology', 'Gaming'];
 const rooms = new Set(DEFAULT_ROOMS);
@@ -31,9 +36,28 @@ function cleanRoom(value) {
 }
 
 function cleanMessage(value) {
-  if (typeof value !== 'string') return null;
-  const content = value.trim();
+  const raw = typeof value === 'string' ? value : value?.text;
+  if (typeof raw !== 'string') return null;
+  const content = raw.trim();
   return content && content.length <= 500 ? content : null;
+}
+
+function cleanMessageId(value) {
+  const id = typeof value === 'object' ? value?.id : null;
+  return typeof id === 'string'
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
+    ? id
+    : randomUUID();
+}
+
+function toMessage(row) {
+  return {
+    id: row.id,
+    room: row.room,
+    name: row.sender_name,
+    text: row.content,
+    createdAt: row.created_at,
+  };
 }
 
 function notice(type, room, text) {
@@ -66,6 +90,35 @@ function emitCounts(delay = 0) {
   setTimeout(() => io.emit('count', countsPayload()), delay);
 }
 
+async function sendRoomHistory(socket, room) {
+  const requestId = randomUUID();
+  socket.data.historyRequestId = requestId;
+
+  if (!storageIsConfigured()) {
+    socket.emit('notice', notice('error', room, 'Message storage is not configured on the server.'));
+    socket.emit('room_history', { room, messages: [] });
+    return;
+  }
+
+  let data;
+  try {
+    data = await recentMessages(room, 50);
+  } catch (error) {
+    if (socket.data.room !== room || socket.data.historyRequestId !== requestId) return;
+    console.error('history query failed:', error.message);
+    socket.emit('notice', notice('error', room, 'Message history is temporarily unavailable.'));
+    socket.emit('room_history', { room, messages: [] });
+    return;
+  }
+
+  if (socket.data.room !== room || socket.data.historyRequestId !== requestId) return;
+
+  socket.emit('room_history', {
+    room,
+    messages: data.map(toMessage),
+  });
+}
+
 io.on('connection', socket => {
   console.log('connected:', socket.id);
   socket.data.name = 'anon';
@@ -92,6 +145,7 @@ io.on('connection', socket => {
     if (previousRoom === nextRoom) {
       socket.emit('notice', notice('self', nextRoom, `You are in ${nextRoom}.`));
       socket.emit('count', countsPayload());
+      void sendRoomHistory(socket, nextRoom);
       return;
     }
 
@@ -112,22 +166,39 @@ io.on('connection', socket => {
     );
     socket.emit('notice', notice('self', nextRoom, `You joined ${nextRoom}.`));
     emitCounts();
+    void sendRoomHistory(socket, nextRoom);
   });
 
-  socket.on('chat', value => {
+  socket.on('chat', async value => {
     const content = cleanMessage(value);
     if (!content) {
       socket.emit('notice', notice('error', socket.data.room, 'Messages must contain 1–500 characters.'));
       return;
     }
 
-    io.to(socket.data.room).emit('chat', {
-      id: randomUUID(),
+    if (!storageIsConfigured()) {
+      socket.emit('notice', notice('error', socket.data.room, 'Message storage is not configured on the server.'));
+      return;
+    }
+
+    const row = {
+      id: cleanMessageId(value),
       room: socket.data.room,
-      name: socket.data.name,
-      text: content,
-      createdAt: new Date().toISOString(),
-    });
+      sender_name: socket.data.name,
+      content,
+      created_at: new Date().toISOString(),
+    };
+    let data;
+    try {
+      data = await saveMessage(row);
+    } catch (error) {
+      if (error.code === '23505') return;
+      console.error('message insert failed:', error.message);
+      socket.emit('notice', notice('error', socket.data.room, 'Your message could not be saved. Please try again.'));
+      return;
+    }
+
+    io.to(data.room).emit('chat', toMessage(data));
   });
 
   socket.on('disconnecting', () => {
