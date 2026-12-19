@@ -112,6 +112,7 @@ input, textarea { width: 100%; border: 1px solid #cfd8d2; border-radius: 10px; c
 .send-button { min-width: 68px; min-height: 43px; border: 0; border-radius: 9px; color: #fff; background: var(--green); font-size: 14px; font-weight: 700; }
 .send-button:disabled { cursor: not-allowed; opacity: .45; }
 .composer-error { max-width: 980px; margin: 0 auto 8px; }
+.typing-indicator { max-width: 980px; min-height: 18px; margin: 7px auto 0; color: #718079; font-size: 12px; font-style: italic; }
 
 @media (max-width: 760px) {
   .onboarding-shell { grid-template-columns: 1fr; }

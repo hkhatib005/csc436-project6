@@ -90,6 +90,16 @@ function emitCounts(delay = 0) {
   setTimeout(() => io.emit('count', countsPayload()), delay);
 }
 
+function stopTyping(socket, room = socket.data.room) {
+  if (!socket.data.typing || !room) return;
+  socket.data.typing = false;
+  socket.to(room).emit('stop_typing', {
+    room,
+    name: socket.data.name,
+    socketId: socket.id,
+  });
+}
+
 async function sendRoomHistory(socket, room) {
   const requestId = randomUUID();
   socket.data.historyRequestId = requestId;
@@ -123,6 +133,7 @@ io.on('connection', socket => {
   console.log('connected:', socket.id);
   socket.data.name = 'anon';
   socket.data.room = 'General';
+  socket.data.typing = false;
   socket.join('General');
 
   socket.on('hello', value => {
@@ -150,6 +161,7 @@ io.on('connection', socket => {
     }
 
     if (previousRoom) {
+      stopTyping(socket, previousRoom);
       socket.to(previousRoom).emit(
         'notice',
         notice('leave', previousRoom, `${socket.data.name} left ${previousRoom}.`),
@@ -176,6 +188,8 @@ io.on('connection', socket => {
       return;
     }
 
+    stopTyping(socket);
+
     if (!storageIsConfigured()) {
       socket.emit('notice', notice('error', socket.data.room, 'Message storage is not configured on the server.'));
       return;
@@ -201,9 +215,22 @@ io.on('connection', socket => {
     io.to(data.room).emit('chat', toMessage(data));
   });
 
+  socket.on('typing', () => {
+    if (socket.data.typing) return;
+    socket.data.typing = true;
+    socket.to(socket.data.room).emit('typing', {
+      room: socket.data.room,
+      name: socket.data.name,
+      socketId: socket.id,
+    });
+  });
+
+  socket.on('stop_typing', () => stopTyping(socket));
+
   socket.on('disconnecting', () => {
     const room = socket.data.room;
     if (room) {
+      stopTyping(socket, room);
       socket.to(room).emit(
         'notice',
         notice('leave', room, `${socket.data.name} left ${room}.`),

@@ -32,6 +32,7 @@ export default function App() {
   const initialName = readSession('echo-name', '');
   const initialRoom = readSession('echo-room', 'General');
   const socketRef = useRef(null);
+  const typingTimerRef = useRef(null);
   const nameRef = useRef(initialName);
   const roomRef = useRef(initialRoom);
 
@@ -46,6 +47,7 @@ export default function App() {
   const [activeRoom, setActiveRoom] = useState(initialRoom);
   const [customRoom, setCustomRoom] = useState('');
   const [text, setText] = useState('');
+  const [typingUsers, setTypingUsers] = useState({});
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -78,6 +80,17 @@ export default function App() {
       if (item.room !== roomRef.current) return;
       setTimeline(current => [...current, { ...item, kind: 'notice' }]);
     };
+    const handleTyping = item => {
+      if (item.room !== roomRef.current) return;
+      setTypingUsers(current => ({ ...current, [item.socketId]: item.name }));
+    };
+    const handleStopTyping = item => {
+      setTypingUsers(current => {
+        const next = { ...current };
+        delete next[item.socketId];
+        return next;
+      });
+    };
 
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
@@ -85,6 +98,8 @@ export default function App() {
     socket.on('chat', handleChat);
     socket.on('room_history', handleHistory);
     socket.on('notice', handleNotice);
+    socket.on('typing', handleTyping);
+    socket.on('stop_typing', handleStopTyping);
 
     return () => {
       socket.off('connect', handleConnect);
@@ -93,6 +108,9 @@ export default function App() {
       socket.off('chat', handleChat);
       socket.off('room_history', handleHistory);
       socket.off('notice', handleNotice);
+      socket.off('typing', handleTyping);
+      socket.off('stop_typing', handleStopTyping);
+      clearTimeout(typingTimerRef.current);
       socket.disconnect();
       socketRef.current = null;
     };
@@ -131,6 +149,9 @@ export default function App() {
     roomRef.current = nextRoom;
     setActiveRoom(nextRoom);
     setTimeline([]);
+    setTypingUsers({});
+    clearTimeout(typingTimerRef.current);
+    socketRef.current?.emit('stop_typing');
     setError('');
     sessionStorage.setItem('echo-room', nextRoom);
     socketRef.current?.emit('join_room', nextRoom);
@@ -152,6 +173,8 @@ export default function App() {
     const content = text.trim();
     if (!content || !activeName) return;
     socketRef.current?.emit('chat', { id: crypto.randomUUID(), text: content });
+    socketRef.current?.emit('stop_typing');
+    clearTimeout(typingTimerRef.current);
     setText('');
     setError('');
   }
@@ -275,7 +298,20 @@ export default function App() {
             <textarea
               id="message"
               value={text}
-              onChange={event => setText(event.target.value)}
+              onChange={event => {
+                const nextText = event.target.value;
+                setText(nextText);
+                clearTimeout(typingTimerRef.current);
+                if (nextText.trim()) {
+                  socketRef.current?.emit('typing');
+                  typingTimerRef.current = setTimeout(
+                    () => socketRef.current?.emit('stop_typing'),
+                    1000,
+                  );
+                } else {
+                  socketRef.current?.emit('stop_typing');
+                }
+              }}
               onKeyDown={event => {
                 if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault();
@@ -289,6 +325,11 @@ export default function App() {
             <span className="character-count">{text.length}/500</span>
             <button className="send-button" type="submit" disabled={!connected || !text.trim()}>Send</button>
           </form>
+          <p className="typing-indicator" aria-live="polite">
+            {Object.values(typingUsers).length > 0
+              ? `${Object.values(typingUsers).join(', ')} ${Object.values(typingUsers).length === 1 ? 'is' : 'are'} typing…`
+              : '\u00a0'}
+          </p>
         </footer>
       </section>
     </main>
