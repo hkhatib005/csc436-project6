@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: csc436-project6-server
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: 22.13.0
+      - key: CORS_ORIGINS
+        value: https://hkhatib005.github.io
+      - key: DATABASE_MODE
+        value: memory
