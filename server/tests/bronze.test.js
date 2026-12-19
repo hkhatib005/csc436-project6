@@ -59,11 +59,11 @@ test('two clients receive server-authored chat and live counts', async () => {
     a.connect();
     await aConnected;
 
-    const twoConnected = event(a, 'count', count => count === 2, 4000, 'count=2');
+    const twoConnected = event(a, 'count', summary => summary.total === 2, 4000, 'count=2');
     const bConnected = event(b, 'connect');
     b.connect();
     await bConnected;
-    assert.equal(await twoConnected, 2);
+    assert.equal((await twoConnected).total, 2);
 
     a.emit('hello', 'Ada');
     b.emit('hello', 'Grace');
@@ -78,9 +78,9 @@ test('two clients receive server-authored chat and live counts', async () => {
     assert.equal(messageA.text, 'Hello from window A');
     assert.match(messageA.id, /^[0-9a-f-]{36}$/);
 
-    const oneConnected = event(a, 'count', count => count === 1, 4000, 'count=1 after disconnect');
+    const oneConnected = event(a, 'count', summary => summary.total === 1, 4000, 'count=1 after disconnect');
     b.disconnect();
-    assert.equal(await oneConnected, 1);
+    assert.equal((await oneConnected).total, 1);
   } finally {
     a.disconnect();
     b.disconnect();
